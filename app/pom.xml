@@ -99,6 +99,13 @@
       <artifactId>casehub-qhorus</artifactId>
     </dependency>
 
+    <!-- IntentNormaliser — reflex dispatch, ToolMappingRegistry, ReflexChatModel -->
+    <dependency>
+      <groupId>io.casehub</groupId>
+      <artifactId>casehub-platform-intent-normaliser</artifactId>
+      <version>${casehub.version}</version>
+    </dependency>
+
     <!-- ================================================================ -->
     <!-- Layer 5: casehub-engine — multi-step CasePlanModel workflows     -->
     <!-- ================================================================ -->
