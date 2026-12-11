@@ -30,12 +30,13 @@ public class ReflexDispatcher {
     private final ToolMappingRegistry toolMappings;
     private final List<String> householdNamespaces;
     private final Map<String, HouseholdActionType> riskMap;
+    private final DirectInvoker directInvoker;
 
     public ReflexDispatcher(IntentNormaliser normaliser,
                             GovernanceActDetector governanceDetector,
                             ToolMappingRegistry toolMappings,
                             List<String> householdNamespaces) {
-        this(normaliser, governanceDetector, toolMappings, householdNamespaces, Map.of());
+        this(normaliser, governanceDetector, toolMappings, householdNamespaces, Map.of(), null);
     }
 
     public ReflexDispatcher(IntentNormaliser normaliser,
@@ -43,11 +44,21 @@ public class ReflexDispatcher {
                             ToolMappingRegistry toolMappings,
                             List<String> householdNamespaces,
                             Map<String, HouseholdActionType> riskMap) {
+        this(normaliser, governanceDetector, toolMappings, householdNamespaces, riskMap, null);
+    }
+
+    public ReflexDispatcher(IntentNormaliser normaliser,
+                            GovernanceActDetector governanceDetector,
+                            ToolMappingRegistry toolMappings,
+                            List<String> householdNamespaces,
+                            Map<String, HouseholdActionType> riskMap,
+                            DirectInvoker directInvoker) {
         this.normaliser = Objects.requireNonNull(normaliser, "normaliser");
         this.governanceDetector = Objects.requireNonNull(governanceDetector, "governanceDetector");
         this.toolMappings = Objects.requireNonNull(toolMappings, "toolMappings");
         this.householdNamespaces = List.copyOf(householdNamespaces);
         this.riskMap = Map.copyOf(riskMap);
+        this.directInvoker = directInvoker;
     }
 
     public ReflexResult dispatch(String text, String principalId) {
@@ -93,7 +104,17 @@ public class ReflexDispatcher {
             return new ReflexResult.Confirmation(r);
         }
 
+        if (!hasRequiredParameters(r)) {
+            return new ReflexResult.Fallthrough();
+        }
+
         return executeReflex(r, mapping.get(), text);
+    }
+
+    private boolean hasRequiredParameters(IntentResolution.Resolved r) {
+        var required = r.intent().parameters();
+        if (required.isEmpty()) return true;
+        return r.extractedFields().keySet().containsAll(required);
     }
 
     private boolean isHighRisk(String toolName, Map<String, String> fields) {
@@ -118,9 +139,15 @@ public class ReflexDispatcher {
 
     private ReflexResult executeReflex(IntentResolution.Resolved r, ToolMapping mapping, String text) {
         var mappedParams = mapping.mapFields(r.extractedFields());
+        if (directInvoker != null && directInvoker.hasInvoker(mapping.toolName())) {
+            Object result = directInvoker.invoke(mapping.toolName(), mappedParams);
+            String data = result != null ? result.toString() : "";
+            Multi<AvatarEvent> events = Multi.createFrom().items(
+                    new AvatarEvent.ActionCard(mapping.toolName(), data));
+            return new ReflexResult.Executed(events);
+        }
         Multi<AvatarEvent> events = Multi.createFrom().items(
-                new AvatarEvent.ActionCard(mapping.toolName(),
-                        mappedParams.toString()));
+                new AvatarEvent.ActionCard(mapping.toolName(), mappedParams.toString()));
         return new ReflexResult.Executed(events);
     }
 }

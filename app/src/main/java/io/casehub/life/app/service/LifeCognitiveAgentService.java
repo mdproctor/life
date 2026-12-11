@@ -5,13 +5,17 @@ import io.casehub.life.app.engine.agent.LifeAvatarDescriptorProvider;
 import io.casehub.platform.agent.AgentProvider;
 import io.casehub.platform.agent.AgentSession;
 import io.casehub.platform.agent.AgentSessionInit;
+import io.casehub.platform.api.nlp.IntentResolution;
+import io.casehub.qhorus.api.spi.DispatchAdvisory;
 import io.smallrye.mutiny.Multi;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 @ApplicationScoped
 public class LifeCognitiveAgentService {
@@ -51,8 +55,7 @@ public class LifeCognitiveAgentService {
         };
     }
 
-    private Multi<AvatarEvent> presentConfirmation(
-            io.casehub.platform.api.nlp.IntentResolution.Resolved resolved) {
+    private Multi<AvatarEvent> presentConfirmation(IntentResolution.Resolved resolved) {
         var event = new AvatarEvent.ConfirmationRequired(
                 resolved.intent().name(),
                 "Confirm: " + resolved.intent().name() + " with " + resolved.extractedFields(),
@@ -60,18 +63,16 @@ public class LifeCognitiveAgentService {
         return Multi.createFrom().item(event);
     }
 
-    private Multi<AvatarEvent> presentAmbiguity(
-            java.util.List<io.casehub.platform.api.nlp.IntentResolution.Resolved> candidates) {
+    private Multi<AvatarEvent> presentAmbiguity(List<IntentResolution.Resolved> candidates) {
         var description = candidates.stream()
                 .map(c -> c.intent().name())
-                .collect(java.util.stream.Collectors.joining(", "));
+                .collect(Collectors.joining(", "));
         var event = new AvatarEvent.TextDelta(
                 "I found multiple matches: " + description + ". Which did you mean?");
         return Multi.createFrom().item(event);
     }
 
-    private Multi<AvatarEvent> handleGovernance(
-            java.util.List<io.casehub.qhorus.api.spi.DispatchAdvisory> advisories,
+    private Multi<AvatarEvent> handleGovernance(List<DispatchAdvisory> advisories,
             String principalId, String userMessage) {
         var session = sessions.computeIfAbsent(principalId, this::createSession);
         return session.query(userMessage)
