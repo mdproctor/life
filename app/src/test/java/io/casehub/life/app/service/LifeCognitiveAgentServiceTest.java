@@ -39,7 +39,11 @@ class LifeCognitiveAgentServiceTest {
         when(contextProvider.buildContextSummary()).thenReturn("## Current Life State\nActive items: 2");
         when(contextProvider.isDirty()).thenReturn(false);
 
-        service = new LifeCognitiveAgentService(agentProvider, descriptorProvider, contextProvider);
+        var reflexDispatcher = mock(ReflexDispatcher.class);
+        when(reflexDispatcher.dispatch(anyString(), anyString()))
+                .thenReturn(new ReflexResult.Fallthrough());
+
+        service = new LifeCognitiveAgentService(agentProvider, descriptorProvider, contextProvider, reflexDispatcher);
     }
 
     @Test
