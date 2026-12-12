@@ -8,6 +8,7 @@ import io.casehub.platform.api.nlp.IntentNormaliser;
 import io.casehub.platform.api.nlp.IntentResolution;
 import io.casehub.platform.api.nlp.ToolMapping;
 import io.casehub.platform.nlp.intent.InMemoryToolMappingRegistry;
+import io.casehub.platform.nlp.intent.ReflexEvaluator;
 import io.casehub.qhorus.api.message.MessageType;
 import io.casehub.qhorus.api.spi.DispatchAdvisory;
 import io.casehub.qhorus.api.spi.Severity;
@@ -22,20 +23,20 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class ReflexIntegrationTest {
 
     private ReflexDispatcher dispatcher;
-    private InMemoryToolMappingRegistry toolMappings;
 
     @BeforeEach
     void setUp() {
-        toolMappings = new InMemoryToolMappingRegistry();
+        var toolMappings = new InMemoryToolMappingRegistry();
         toolMappings.register(new ToolMapping("check-balance", "household:finance",
-                "get_balance", Map.of()));
+                                              "get_balance", Map.of()));
         toolMappings.register(new ToolMapping("pay-bill", "household:finance",
-                "make_payment", Map.of("billType", "type")));
+                                              "make_payment", Map.of("billType", "type")));
 
         var riskMap = Map.of("make_payment", HouseholdActionType.SPEND_PURCHASE);
 
@@ -59,18 +60,20 @@ class ReflexIntegrationTest {
         var governanceAdvisories = Map.of(
                 "I approve this review",
                 List.of(new DispatchAdvisory("governance:detect", Severity.WARNING,
-                        "Governance act: approval", Map.of("template_name", "approval"), null)));
+                                             "Governance act: approval", Map.of("template_name", "approval"), null)));
 
         GovernanceActDetector detector = new GovernanceActDetector(null, null, null) {
             @Override
             public List<DispatchAdvisory> detect(String content, MessageType type,
-                                                  String sender, UUID channelId) {
+                                                 String sender, UUID channelId) {
                 return governanceAdvisories.getOrDefault(content, List.of());
             }
         };
 
-        dispatcher = new ReflexDispatcher(normaliser, detector, toolMappings,
-                List.of("household:finance"), riskMap);
+        var evaluator = new ReflexEvaluator(normaliser, toolMappings,
+                                            new ReflexDispatcherTest.NoOpIntentRegistry());
+        dispatcher = new ReflexDispatcher(evaluator, detector,
+                                          List.of("household:finance"), riskMap);
     }
 
     @Test
@@ -87,7 +90,7 @@ class ReflexIntegrationTest {
         assertInstanceOf(ReflexResult.Executed.class, result);
         var executed = (ReflexResult.Executed) result;
         List<AvatarEvent> events = executed.events().collect().asList()
-                .await().atMost(Duration.ofSeconds(1));
+                                           .await().atMost(Duration.ofSeconds(1));
         assertEquals(1, events.size());
         assertInstanceOf(AvatarEvent.ActionCard.class, events.getFirst());
         assertEquals("get_balance", ((AvatarEvent.ActionCard) events.getFirst()).type());
@@ -113,18 +116,18 @@ class ReflexIntegrationTest {
         var service = new StubLifeCognitiveAgentService(dispatcher);
 
         var balanceEvents = service.sendMessage("user1", "check my balance")
-                .collect().asList().await().atMost(Duration.ofSeconds(1));
+                                   .collect().asList().await().atMost(Duration.ofSeconds(1));
         assertEquals(1, balanceEvents.size());
         assertInstanceOf(AvatarEvent.ActionCard.class, balanceEvents.getFirst());
 
         var weatherEvents = service.sendMessage("user1", "tell me about the weather")
-                .collect().asList().await().atMost(Duration.ofSeconds(1));
+                                   .collect().asList().await().atMost(Duration.ofSeconds(1));
         assertEquals(1, weatherEvents.size());
         assertInstanceOf(AvatarEvent.TextDelta.class, weatherEvents.getFirst());
         assertEquals("LLM fallback response", ((AvatarEvent.TextDelta) weatherEvents.getFirst()).text());
 
         var confirmEvents = service.sendMessage("user1", "pay the electricity bill")
-                .collect().asList().await().atMost(Duration.ofSeconds(1));
+                                   .collect().asList().await().atMost(Duration.ofSeconds(1));
         assertEquals(1, confirmEvents.size());
         assertInstanceOf(AvatarEvent.ConfirmationRequired.class, confirmEvents.getFirst());
     }
@@ -140,17 +143,13 @@ class ReflexIntegrationTest {
             ReflexResult result = dispatcher.dispatch(userMessage, principalId);
             return switch (result) {
                 case ReflexResult.Executed e -> e.events();
-                case ReflexResult.Confirmation c ->
-                        Multi.createFrom().item(new AvatarEvent.ConfirmationRequired(
-                                c.resolved().intent().name(),
-                                "Confirm: " + c.resolved().intent().name(),
-                                "Will be executed if confirmed."));
-                case ReflexResult.Ambiguous a ->
-                        Multi.createFrom().item(new AvatarEvent.TextDelta("Multiple matches"));
-                case ReflexResult.Governance g ->
-                        Multi.createFrom().item(new AvatarEvent.TextDelta("Governance detected"));
-                case ReflexResult.Fallthrough f ->
-                        Multi.createFrom().item(new AvatarEvent.TextDelta("LLM fallback response"));
+                case ReflexResult.Confirmation c -> Multi.createFrom().item(new AvatarEvent.ConfirmationRequired(
+                        c.resolved().intent().name(),
+                        "Confirm: " + c.resolved().intent().name(),
+                        "Will be executed if confirmed."));
+                case ReflexResult.Ambiguous a -> Multi.createFrom().item(new AvatarEvent.TextDelta("Multiple matches"));
+                case ReflexResult.Governance g -> Multi.createFrom().item(new AvatarEvent.TextDelta("Governance detected"));
+                case ReflexResult.Fallthrough f -> Multi.createFrom().item(new AvatarEvent.TextDelta("LLM fallback response"));
             };
         }
     }

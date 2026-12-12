@@ -16,6 +16,7 @@ public final class AvatarEventMapper {
             case AgentEvent.ToolCallComplete tcc -> new AvatarEvent.ToolCallCompleted(tcc.name(), tcc.arguments());
             case AgentEvent.ToolResult tr -> new AvatarEvent.ToolResult(tr.toolCallId(), tr.content(), tr.isError());
             case AgentEvent.InvocationComplete ic -> new AvatarEvent.SessionComplete(ic.inputTokens(), ic.outputTokens());
+            case AgentEvent.ReflexResolved ignored -> null;
         };
     }
 }

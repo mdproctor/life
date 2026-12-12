@@ -2,11 +2,10 @@ package io.casehub.life.app.service;
 
 import io.casehub.life.api.HouseholdActionType;
 import io.casehub.life.api.avatar.AvatarEvent;
-import io.casehub.platform.api.nlp.ConfidenceScore.ConfidenceBand;
-import io.casehub.platform.api.nlp.IntentNormaliser;
 import io.casehub.platform.api.nlp.IntentResolution;
 import io.casehub.platform.api.nlp.ToolMapping;
-import io.casehub.platform.api.nlp.ToolMappingRegistry;
+import io.casehub.platform.nlp.intent.ReflexDecision;
+import io.casehub.platform.nlp.intent.ReflexEvaluator;
 import io.casehub.qhorus.api.message.MessageType;
 import io.casehub.qhorus.api.spi.DispatchAdvisory;
 import io.casehub.qhorus.runtime.governance.GovernanceActDetector;
@@ -16,49 +15,43 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 public class ReflexDispatcher {
 
-    private static final UUID AVATAR_CHANNEL_ID =
+    private static final UUID   AVATAR_CHANNEL_ID        =
             UUID.nameUUIDFromBytes("life:avatar".getBytes(StandardCharsets.UTF_8));
     private static final double DEFAULT_AMOUNT_THRESHOLD = 100.0;
 
-    private final IntentNormaliser normaliser;
-    private final GovernanceActDetector governanceDetector;
-    private final ToolMappingRegistry toolMappings;
-    private final List<String> householdNamespaces;
+    private final ReflexEvaluator                  evaluator;
+    private final GovernanceActDetector            governanceDetector;
+    private final List<String>                     householdNamespaces;
     private final Map<String, HouseholdActionType> riskMap;
-    private final DirectInvoker directInvoker;
+    private final DirectInvoker                    directInvoker;
 
-    public ReflexDispatcher(IntentNormaliser normaliser,
+    public ReflexDispatcher(ReflexEvaluator evaluator,
                             GovernanceActDetector governanceDetector,
-                            ToolMappingRegistry toolMappings,
                             List<String> householdNamespaces) {
-        this(normaliser, governanceDetector, toolMappings, householdNamespaces, Map.of(), null);
+        this(evaluator, governanceDetector, householdNamespaces, Map.of(), null);
     }
 
-    public ReflexDispatcher(IntentNormaliser normaliser,
+    public ReflexDispatcher(ReflexEvaluator evaluator,
                             GovernanceActDetector governanceDetector,
-                            ToolMappingRegistry toolMappings,
                             List<String> householdNamespaces,
                             Map<String, HouseholdActionType> riskMap) {
-        this(normaliser, governanceDetector, toolMappings, householdNamespaces, riskMap, null);
+        this(evaluator, governanceDetector, householdNamespaces, riskMap, null);
     }
 
-    public ReflexDispatcher(IntentNormaliser normaliser,
+    public ReflexDispatcher(ReflexEvaluator evaluator,
                             GovernanceActDetector governanceDetector,
-                            ToolMappingRegistry toolMappings,
                             List<String> householdNamespaces,
                             Map<String, HouseholdActionType> riskMap,
                             DirectInvoker directInvoker) {
-        this.normaliser = Objects.requireNonNull(normaliser, "normaliser");
-        this.governanceDetector = Objects.requireNonNull(governanceDetector, "governanceDetector");
-        this.toolMappings = Objects.requireNonNull(toolMappings, "toolMappings");
+        this.evaluator           = Objects.requireNonNull(evaluator, "evaluator");
+        this.governanceDetector  = Objects.requireNonNull(governanceDetector, "governanceDetector");
         this.householdNamespaces = List.copyOf(householdNamespaces);
-        this.riskMap = Map.copyOf(riskMap);
-        this.directInvoker = directInvoker;
+        this.riskMap             = Map.copyOf(riskMap);
+        this.directInvoker       = directInvoker;
     }
 
     public ReflexResult dispatch(String text, String principalId) {
@@ -68,53 +61,18 @@ public class ReflexDispatcher {
             return new ReflexResult.Governance(advisories);
         }
 
-        for (String ns : householdNamespaces) {
-            IntentResolution resolution = normaliser.resolve(text, ns);
-            switch (resolution) {
-                case IntentResolution.Resolved r -> {
-                    return handleResolved(r, ns, text);
+        ReflexDecision decision = evaluator.evaluate(text, householdNamespaces);
+        return switch (decision) {
+            case ReflexDecision.Execute e -> {
+                if (isHighRisk(e.toolMapping().toolName(), e.resolved().extractedFields())) {
+                    yield new ReflexResult.Confirmation(e.resolved());
                 }
-                case IntentResolution.Ambiguous a -> {
-                    return new ReflexResult.Ambiguous(a.candidates());
-                }
-                default -> {}
+                yield executeReflex(e.resolved(), e.toolMapping(), text);
             }
-        }
-
-        return new ReflexResult.Fallthrough();
-    }
-
-    private ReflexResult handleResolved(IntentResolution.Resolved r, String ns, String text) {
-        ConfidenceBand band = r.confidence().band();
-
-        if (band == ConfidenceBand.ESCALATE) {
-            return new ReflexResult.Fallthrough();
-        }
-
-        if (band == ConfidenceBand.CONFIRM) {
-            return new ReflexResult.Confirmation(r);
-        }
-
-        Optional<ToolMapping> mapping = toolMappings.resolve(r.intent().name(), ns);
-        if (mapping.isEmpty()) {
-            return new ReflexResult.Fallthrough();
-        }
-
-        if (isHighRisk(mapping.get().toolName(), r.extractedFields())) {
-            return new ReflexResult.Confirmation(r);
-        }
-
-        if (!hasRequiredParameters(r)) {
-            return new ReflexResult.Fallthrough();
-        }
-
-        return executeReflex(r, mapping.get(), text);
-    }
-
-    private boolean hasRequiredParameters(IntentResolution.Resolved r) {
-        var required = r.intent().parameters();
-        if (required.isEmpty()) return true;
-        return r.extractedFields().keySet().containsAll(required);
+            case ReflexDecision.Confirm c -> new ReflexResult.Confirmation(c.resolved());
+            case ReflexDecision.Ambiguous a -> new ReflexResult.Ambiguous(a.candidates());
+            case ReflexDecision.Fallthrough f -> new ReflexResult.Fallthrough();
+        };
     }
 
     private boolean isHighRisk(String toolName, Map<String, String> fields) {
@@ -126,7 +84,7 @@ public class ReflexDispatcher {
             case ALWAYS -> true;
             case AMOUNT_THRESHOLD -> {
                 String amountStr = fields.get("amount");
-                if (amountStr == null) yield false;
+                if (amountStr == null) {yield false;}
                 try {
                     yield Double.parseDouble(amountStr) >= DEFAULT_AMOUNT_THRESHOLD;
                 } catch (NumberFormatException e) {
@@ -137,11 +95,13 @@ public class ReflexDispatcher {
         };
     }
 
-    private ReflexResult executeReflex(IntentResolution.Resolved r, ToolMapping mapping, String text) {
+    private ReflexResult executeReflex(IntentResolution.Resolved r,
+                                       ToolMapping mapping,
+                                       String text) {
         var mappedParams = mapping.mapFields(r.extractedFields());
         if (directInvoker != null && directInvoker.hasInvoker(mapping.toolName())) {
             Object result = directInvoker.invoke(mapping.toolName(), mappedParams);
-            String data = result != null ? result.toString() : "";
+            String data   = result != null ? result.toString() : "";
             Multi<AvatarEvent> events = Multi.createFrom().items(
                     new AvatarEvent.ActionCard(mapping.toolName(), data));
             return new ReflexResult.Executed(events);

@@ -7,11 +7,11 @@ import io.casehub.platform.api.nlp.IntentNormaliser;
 import io.casehub.platform.api.nlp.IntentResolution;
 import io.casehub.platform.api.nlp.ToolMapping;
 import io.casehub.platform.nlp.intent.InMemoryToolMappingRegistry;
+import io.casehub.platform.nlp.intent.ReflexEvaluator;
 import io.casehub.qhorus.api.message.MessageType;
 import io.casehub.qhorus.api.spi.DispatchAdvisory;
 import io.casehub.qhorus.api.spi.Severity;
 import io.casehub.qhorus.runtime.governance.GovernanceActDetector;
-import io.smallrye.mutiny.Multi;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -19,15 +19,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class LifeCognitiveAgentServiceReflexTest {
+
+    private ReflexEvaluator evaluator(IntentNormaliser normaliser, InMemoryToolMappingRegistry toolMappings) {
+        return new ReflexEvaluator(normaliser, toolMappings, new ReflexDispatcherTest.NoOpIntentRegistry());
+    }
 
     @Test
     void reflexExecutedReturnsActionCard() {
         var toolMappings = new InMemoryToolMappingRegistry();
         toolMappings.register(new ToolMapping("check-balance", "household:finance",
-                "get_balance", Map.of()));
+                                              "get_balance", Map.of()));
 
         IntentNormaliser normaliser = (text, ns) -> {
             if ("household:finance".equals(ns) && text.contains("balance")) {
@@ -39,14 +45,14 @@ class LifeCognitiveAgentServiceReflexTest {
         };
 
         GovernanceActDetector detector = stubDetector(List.of());
-        var dispatcher = new ReflexDispatcher(normaliser, detector, toolMappings,
-                List.of("household:finance"));
+        var dispatcher = new ReflexDispatcher(evaluator(normaliser, toolMappings), detector,
+                                              List.of("household:finance"));
 
         ReflexResult result = dispatcher.dispatch("check my balance", "user1");
         assertInstanceOf(ReflexResult.Executed.class, result);
 
-        var executed = (ReflexResult.Executed) result;
-        List<AvatarEvent> events = executed.events().collect().asList().await().indefinitely();
+        var               executed = (ReflexResult.Executed) result;
+        List<AvatarEvent> events   = executed.events().collect().asList().await().indefinitely();
         assertFalse(events.isEmpty());
         assertInstanceOf(AvatarEvent.ActionCard.class, events.getFirst());
     }
@@ -54,15 +60,15 @@ class LifeCognitiveAgentServiceReflexTest {
     @Test
     void confirmationResultProducesConfirmationRequired() {
         IntentNormaliser normaliser = (text, ns) ->
-                new IntentResolution.Resolved(
-                        new AtomicIntent("pay-bill", ns, Set.of("amount")),
-                        new ConfidenceScore(0.88, ConfidenceScore.ConfidenceBand.CONFIRM),
-                        Map.of("amount", "500"));
+                                              new IntentResolution.Resolved(
+                                                      new AtomicIntent("pay-bill", ns, Set.of("amount")),
+                                                      new ConfidenceScore(0.88, ConfidenceScore.ConfidenceBand.CONFIRM),
+                                                      Map.of("amount", "500"));
 
-        GovernanceActDetector detector = stubDetector(List.of());
-        var toolMappings = new InMemoryToolMappingRegistry();
-        var dispatcher = new ReflexDispatcher(normaliser, detector, toolMappings,
-                List.of("household:finance"));
+        GovernanceActDetector detector     = stubDetector(List.of());
+        var                   toolMappings = new InMemoryToolMappingRegistry();
+        var dispatcher = new ReflexDispatcher(evaluator(normaliser, toolMappings), detector,
+                                              List.of("household:finance"));
 
         ReflexResult result = dispatcher.dispatch("pay the bill", "user1");
         assertInstanceOf(ReflexResult.Confirmation.class, result);
@@ -74,11 +80,11 @@ class LifeCognitiveAgentServiceReflexTest {
 
     @Test
     void fallthroughResultReachesLlmPath() {
-        IntentNormaliser normaliser = (text, ns) -> new IntentResolution.Unresolved(text);
-        GovernanceActDetector detector = stubDetector(List.of());
-        var toolMappings = new InMemoryToolMappingRegistry();
-        var dispatcher = new ReflexDispatcher(normaliser, detector, toolMappings,
-                List.of("household:finance"));
+        IntentNormaliser      normaliser   = (text, ns) -> new IntentResolution.Unresolved(text);
+        GovernanceActDetector detector     = stubDetector(List.of());
+        var                   toolMappings = new InMemoryToolMappingRegistry();
+        var dispatcher = new ReflexDispatcher(evaluator(normaliser, toolMappings), detector,
+                                              List.of("household:finance"));
 
         ReflexResult result = dispatcher.dispatch("what is the weather like?", "user1");
         assertInstanceOf(ReflexResult.Fallthrough.class, result);
@@ -88,14 +94,14 @@ class LifeCognitiveAgentServiceReflexTest {
     void governanceDetectionReturnsGovernanceResult() {
         var advisories = List.of(
                 new DispatchAdvisory("governance:detect", Severity.WARNING,
-                        "Governance act detected",
-                        Map.of("template_name", "approval"), null));
+                                     "Governance act detected",
+                                     Map.of("template_name", "approval"), null));
 
-        IntentNormaliser normaliser = (text, ns) -> new IntentResolution.Unresolved(text);
-        GovernanceActDetector detector = stubDetector(advisories);
-        var toolMappings = new InMemoryToolMappingRegistry();
-        var dispatcher = new ReflexDispatcher(normaliser, detector, toolMappings,
-                List.of("household:finance"));
+        IntentNormaliser      normaliser   = (text, ns) -> new IntentResolution.Unresolved(text);
+        GovernanceActDetector detector     = stubDetector(advisories);
+        var                   toolMappings = new InMemoryToolMappingRegistry();
+        var dispatcher = new ReflexDispatcher(evaluator(normaliser, toolMappings), detector,
+                                              List.of("household:finance"));
 
         ReflexResult result = dispatcher.dispatch("I approve this", "user1");
         assertInstanceOf(ReflexResult.Governance.class, result);
@@ -105,7 +111,7 @@ class LifeCognitiveAgentServiceReflexTest {
         return new GovernanceActDetector(null, null, null) {
             @Override
             public List<DispatchAdvisory> detect(String content, MessageType type,
-                                                  String sender, UUID channelId) {
+                                                 String sender, UUID channelId) {
                 return advisories;
             }
         };
