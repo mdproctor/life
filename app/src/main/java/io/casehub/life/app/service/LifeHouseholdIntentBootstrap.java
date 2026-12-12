@@ -4,10 +4,15 @@ import io.casehub.platform.api.nlp.AtomicIntent;
 import io.casehub.platform.api.nlp.IntentRegistry;
 import io.casehub.platform.api.nlp.ToolMapping;
 import io.casehub.platform.api.nlp.ToolMappingRegistry;
+import io.casehub.template.registry.TemplateDefinition;
+import io.casehub.template.registry.TemplateNamespace;
+import io.casehub.template.registry.UnifiedTemplateRegistry;
+import io.casehub.yaml.core.resolver.VariableConstraint;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,10 +28,14 @@ public class LifeHouseholdIntentBootstrap {
     public LifeHouseholdIntentBootstrap(IntentRegistry intentRegistry,
                                          ToolMappingRegistry toolMappingRegistry,
                                          DirectInvoker directInvoker,
-                                         DashboardService dashboardService) {
+                                         DashboardService dashboardService,
+                                         UnifiedTemplateRegistry templateRegistry) {
         registerFinanceIntents(intentRegistry, toolMappingRegistry, directInvoker, dashboardService);
         registerMaintenanceIntents(intentRegistry, toolMappingRegistry);
         registerCalendarIntents(intentRegistry, toolMappingRegistry);
+        registerFinanceTemplates(templateRegistry);
+        registerMaintenanceTemplates(templateRegistry);
+        registerCalendarTemplates(templateRegistry);
     }
 
     private void registerFinanceIntents(IntentRegistry intentRegistry,
@@ -73,5 +82,59 @@ public class LifeHouseholdIntentBootstrap {
                 Set.of("title", "date")));
         toolMappingRegistry.register(new ToolMapping("add-event", NS_CALENDAR,
                 "create_calendar_event", Map.of()));
+    }
+
+    private void registerFinanceTemplates(UnifiedTemplateRegistry registry) {
+        var templates = new LinkedHashMap<String, TemplateDefinition>();
+        templates.put("check-balance", TemplateDefinition.builder("check-balance")
+                .pattern("check my balance")
+                .pattern("what is my balance")
+                .pattern("show my balance")
+                .build());
+        templates.put("pay-bill", TemplateDefinition.builder("pay-bill")
+                .pattern("pay the ${billType} bill")
+                .pattern("pay my ${billType} bill")
+                .variable("billType", VariableConstraint.string())
+                .build());
+        templates.put("transfer-funds", TemplateDefinition.builder("transfer-funds")
+                .pattern("transfer ${amount} from ${fromAccount} to ${toAccount}")
+                .pattern("move ${amount} from ${fromAccount} to ${toAccount}")
+                .pattern("send ${amount} from ${fromAccount} to ${toAccount}")
+                .variable("amount", VariableConstraint.string())
+                .variable("fromAccount", VariableConstraint.string())
+                .variable("toAccount", VariableConstraint.string())
+                .build());
+        registry.register(new TemplateNamespace(NS_FINANCE, templates));
+    }
+
+    private void registerMaintenanceTemplates(UnifiedTemplateRegistry registry) {
+        var templates = new LinkedHashMap<String, TemplateDefinition>();
+        templates.put("schedule-repair", TemplateDefinition.builder("schedule-repair")
+                .pattern("schedule a repair for ${description}")
+                .pattern("book a repair for ${description}")
+                .variable("description", VariableConstraint.string())
+                .build());
+        templates.put("check-maintenance", TemplateDefinition.builder("check-maintenance")
+                .pattern("check maintenance")
+                .pattern("show maintenance tasks")
+                .pattern("what maintenance is pending")
+                .build());
+        registry.register(new TemplateNamespace(NS_MAINTENANCE, templates));
+    }
+
+    private void registerCalendarTemplates(UnifiedTemplateRegistry registry) {
+        var templates = new LinkedHashMap<String, TemplateDefinition>();
+        templates.put("check-schedule", TemplateDefinition.builder("check-schedule")
+                .pattern("check my schedule")
+                .pattern("what is on my calendar")
+                .pattern("show my schedule")
+                .build());
+        templates.put("add-event", TemplateDefinition.builder("add-event")
+                .pattern("add ${title} on ${date}")
+                .pattern("schedule ${title} on ${date}")
+                .variable("title", VariableConstraint.string())
+                .variable("date", VariableConstraint.string())
+                .build());
+        registry.register(new TemplateNamespace(NS_CALENDAR, templates));
     }
 }

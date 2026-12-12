@@ -4,6 +4,7 @@ import io.casehub.platform.api.nlp.AtomicIntent;
 import io.casehub.platform.api.nlp.IntentRegistry;
 import io.casehub.platform.api.nlp.ToolMappingRegistry;
 import io.casehub.platform.nlp.intent.InMemoryToolMappingRegistry;
+import io.casehub.template.registry.InMemoryTemplateRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -86,7 +87,8 @@ class LifeHouseholdIntentBootstrapTest {
         var toolMappingRegistry = new InMemoryToolMappingRegistry();
         var directInvoker = new DirectInvoker();
         new LifeHouseholdIntentBootstrap(
-                intentRegistry, toolMappingRegistry, directInvoker, null);
+                intentRegistry, toolMappingRegistry, directInvoker, null,
+                new InMemoryTemplateRegistry());
         return new BootstrapContext(intentRegistry, toolMappingRegistry, directInvoker);
     }
 
